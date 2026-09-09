@@ -1,0 +1,10 @@
+{
+  "appId": "com.mypodcast.app",
+  "appName": "MyPodcast by EmFer",
+  "webDir": "dist",
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}
