@@ -155,11 +155,18 @@ export default function LibraryPage({
   };
 
   const handleUpdateFolder = async () => {
+    const pubTs = (ep) => {
+      const ts = ep?.pubDate ? new Date(ep.pubDate).getTime() : 0;
+      return Number.isFinite(ts) ? ts : 0;
+    };
+
+    // For each feed remember the newest episode already in the folder: only later ones are new.
     const feedGroups = new Map();
     folderEpisodes.forEach(ep => {
-      if (ep.feedUrl && !feedGroups.has(ep.feedUrl)) {
-        feedGroups.set(ep.feedUrl, ep.podcastTitle || '');
-      }
+      if (!ep.feedUrl) return;
+      const group = feedGroups.get(ep.feedUrl) || { title: ep.podcastTitle || '', latest: 0 };
+      group.latest = Math.max(group.latest, pubTs(ep));
+      feedGroups.set(ep.feedUrl, group);
     });
 
     if (feedGroups.size === 0) {
@@ -167,12 +174,14 @@ export default function LibraryPage({
       return;
     }
 
+    showToast('Controllo nuovi episodi...');
     let allEpisodes = [];
-    for (const [url, title] of feedGroups.entries()) {
+    for (const [url, { title, latest }] of feedGroups.entries()) {
       try {
         const response = await fetch(url);
         const xml = await response.text();
-        allEpisodes = allEpisodes.concat(parseFeedEpisodes(xml, url, title));
+        const fresh = parseFeedEpisodes(xml, url, title).filter(ep => pubTs(ep) > latest);
+        allEpisodes = allEpisodes.concat(fresh);
       } catch (err) {
         console.error('Folder update error:', err);
       }

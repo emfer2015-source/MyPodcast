@@ -41,8 +41,11 @@ function saveData(data) {
 }
 
 export function useStore() {
-  const [folders, setFolders] = useState([]);
-  const [episodes, setEpisodes] = useState({});
+  // Load saved data synchronously on first render. Loading it in an effect let the save
+  // effect overwrite storage with the empty initial state first (data loss in StrictMode).
+  const [initialData] = useState(loadData);
+  const [folders, setFolders] = useState(() => initialData.folders || []);
+  const [episodes, setEpisodes] = useState(() => initialData.episodes || {});
   const [currentEpisode, setCurrentEpisode] = useState(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [playlist, setPlaylist] = useState([]);
@@ -50,17 +53,20 @@ export function useStore() {
   const [progress, setProgress] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
-  const [positions, setPositions] = useState({});
+  const [positions, setPositions] = useState(() => initialData.positions || {});
   const [toast, setToast] = useState(null);
   const [downloadQueue, setDownloadQueue] = useState(null);
-  const [folderPrefs, setFolderPrefs] = useState({});
-  const [autoDownloadFeeds, setAutoDownloadFeeds] = useState({});
+  const [folderPrefs, setFolderPrefs] = useState(() => initialData.folderPrefs || {});
+  const [autoDownloadFeeds, setAutoDownloadFeeds] = useState(() => initialData.autoDownloadFeeds || {});
   // Search related state
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState([]);
+  const [searchQuery, setSearchQuery] = useState(() => initialData.searchQuery || '');
+  const [searchResults, setSearchResults] = useState(() => initialData.searchResults || []);
   const [searchLoading, setSearchLoading] = useState(false);
 
   const showToastRef = useRef(null);
+  const positionsLoadedRef = useRef(false);
+  const foldersRef = useRef(initialData.folders || []);
+  const downloadQueueFolderRef = useRef(null);
   const cancelDownloadsRef = useRef(false);
 
   const showToast = useCallback((msg) => {
@@ -68,17 +74,22 @@ export function useStore() {
     setTimeout(() => setToast(null), 3000);
   }, []);
   useEffect(() => { showToastRef.current = showToast; }, [showToast]);
+  useEffect(() => { foldersRef.current = folders; }, [folders]);
 
+  // A download can finish after its folder was deleted: drop the file instead of orphaning it.
+  const folderStillExists = (folderId, fileName) => {
+    if (foldersRef.current.some(f => f.id === folderId)) return true;
+    Filesystem.deleteFile({ path: fileName, directory: Directory.Data }).catch(() => {});
+    return false;
+  };
+
+  // Seed the player's resume positions once (positionsRef comes from useAudioPlayer below;
+  // effects run after render, so it is initialised by then).
   useEffect(() => {
-    const data = loadData();
-    setFolders(data.folders || []);
-    setEpisodes(data.episodes || {});
-    setPositions(data.positions || {});
-    setSearchQuery(data.searchQuery || '');
-    setSearchResults(data.searchResults || []);
-    setFolderPrefs(data.folderPrefs || {});
-    setAutoDownloadFeeds(data.autoDownloadFeeds || {});
-  }, []);
+    if (positionsLoadedRef.current) return;
+    positionsRef.current = { ...(initialData.positions || {}) };
+    positionsLoadedRef.current = true;
+  }, [initialData]);
 
   useEffect(() => {
     saveData({ folders, episodes, positions, searchQuery, searchResults, folderPrefs, autoDownloadFeeds });
@@ -113,6 +124,38 @@ export function useStore() {
     onPause: () => setIsPlaying(false),
     onPlay: () => setIsPlaying(true),
   });
+
+  // ---------------------------------------------------------------------------
+  // Resume positions: the player writes into positionsRef; mirror it into state
+  // (which is persisted) and seed it from storage on startup.
+  // ---------------------------------------------------------------------------
+  const syncPositions = useCallback(() => {
+    if (!positionsLoadedRef.current) return;
+    setPositions(prev => {
+      const next = positionsRef.current;
+      const prevKeys = Object.keys(prev);
+      const nextKeys = Object.keys(next);
+      if (prevKeys.length === nextKeys.length &&
+          nextKeys.every(k => Math.floor(prev[k]) === Math.floor(next[k]))) {
+        return prev;
+      }
+      return { ...next };
+    });
+  }, [positionsRef]);
+
+  useEffect(() => {
+    const timer = setInterval(syncPositions, 5000);
+    const onHide = () => { if (document.visibilityState !== 'visible') syncPositions(); };
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onHide);
+    };
+  }, [syncPositions]);
+
+  useEffect(() => {
+    if (!isPlaying) syncPositions();
+  }, [isPlaying, currentEpisode, syncPositions]);
 
   // Handle App State Changes (Resuming after calls or background)
   useEffect(() => {
@@ -265,7 +308,7 @@ export function useStore() {
     hookSetPlaybackRate(nextRate);
     setPlaybackRate(nextRate);
     showToast(`Velocità: ${nextRate}x`);
-  }, [playbackRate, hookSetPlaybackRate]);
+  }, [playbackRate, hookSetPlaybackRate, showToast]);
 
   const playNext = useCallback(() => {
     if (window.NativeAudioBridge?.playNextTrack) {
@@ -304,11 +347,11 @@ export function useStore() {
     setPlaylistIndex(-1);
     setProgress(0);
     setDuration(0);
-    // reset hook refs
+    // reset hook refs (positions are kept so the episode can be resumed later)
     playlistRef.current = [];
     playlistIdxRef.current = -1;
-    positionsRef.current = {};
-  }, [hookReset]);
+    syncPositions();
+  }, [hookReset, syncPositions]);
 
   const addFolder = useCallback((name) => {
     const id = 'folder_' + Date.now();
@@ -319,6 +362,16 @@ export function useStore() {
   }, [showToast]);
 
   const deleteFolder = useCallback((folderId) => {
+    const folderEps = episodes[folderId] || [];
+    // Remove the downloaded audio files too, otherwise they stay on the device forever.
+    folderEps.forEach(ep => {
+      if (ep.localPath) {
+        Filesystem.deleteFile({ path: ep.localPath, directory: Directory.Data })
+          .catch(e => console.warn('Delete file failed:', ep.localPath, e));
+      }
+    });
+    if (currentEpisode && folderEps.some(ep => ep.id === currentEpisode.id)) stopPlayback();
+    if (downloadQueueFolderRef.current === folderId) cancelDownloadsRef.current = true;
     setFolders(prev => prev.filter(f => f.id !== folderId));
     setEpisodes(prev => {
       const copy = { ...prev };
@@ -326,7 +379,7 @@ export function useStore() {
       return copy;
     });
     showToast('Cartella eliminata');
-  }, [showToast]);
+  }, [episodes, currentEpisode, stopPlayback, showToast]);
 
   const renameFolder = useCallback((folderId, newName) => {
     setFolders(prev => prev.map(f => f.id === folderId ? { ...f, name: newName } : f));
@@ -354,6 +407,7 @@ export function useStore() {
         path: fileName,
         directory: Directory.Data
       });
+      if (!folderStillExists(folderId, fileName)) return;
       setEpisodes(prev => {
         const folderEps = prev[folderId] || [];
         return {
@@ -400,6 +454,7 @@ export function useStore() {
     }
 
     cancelDownloadsRef.current = false;
+    downloadQueueFolderRef.current = folderId;
     setEpisodes(prev => {
       const folderEps = prev[folderId] || [];
       const urls = new Set(folderEps.map(ep => ep.audioUrl));
@@ -430,6 +485,7 @@ export function useStore() {
           directory: Directory.Data
         });
         completed += 1;
+        if (!folderStillExists(folderId, fileName)) break;
         setEpisodes(prev => {
           const folderEps = prev[folderId] || [];
           return {
@@ -457,7 +513,8 @@ export function useStore() {
     if (cancelDownloadsRef.current) {
       const pendingIds = toDownload.slice(completed + failed).map(ep => ep.id);
       setEpisodes(prev => {
-        const folderEps = prev[folderId] || [];
+        if (!prev[folderId]) return prev; // folder was deleted meanwhile
+        const folderEps = prev[folderId];
         return { ...prev, [folderId]: folderEps.filter(ep => !pendingIds.includes(ep.id)) };
       });
       showToast(`Download annullato: ${completed} completati`);
@@ -468,6 +525,7 @@ export function useStore() {
     }
     setDownloadQueue(null);
     cancelDownloadsRef.current = false;
+    downloadQueueFolderRef.current = null;
   }, [episodes, showToast]);
 
   const cancelDownloadQueue = useCallback(() => {
@@ -499,6 +557,19 @@ export function useStore() {
       return { ...prev, [feedUrl]: { folderId, title: feedTitle || feedUrl, enabledAt: Date.now() } };
     });
   }, [showToast]);
+
+  // Remember the newest episode seen for an auto-download feed, so only later ones are fetched.
+  const markAutoDownloadChecked = useCallback((feedUrl, latestPubTs) => {
+    if (!feedUrl) return;
+    setAutoDownloadFeeds(prev => {
+      const entry = prev[feedUrl];
+      if (!entry) return prev;
+      const current = entry.lastPubDate || 0;
+      const next = Math.max(current, latestPubTs || 0);
+      if (next === current) return prev;
+      return { ...prev, [feedUrl]: { ...entry, lastPubDate: next } };
+    });
+  }, []);
 
   const deleteEpisodes = useCallback((folderId, episodeIds) => {
     setEpisodes(prev => {
@@ -535,7 +606,7 @@ export function useStore() {
     searchLoading, setSearchLoading, searchPodcasts,
     addFolder, deleteFolder, renameFolder,
     addEpisodeToFolder, addEpisodesToFolder, deleteEpisodes, moveEpisode,
-    cancelDownloadQueue, setFolderPreference, toggleAutoDownloadFeed,
+    cancelDownloadQueue, setFolderPreference, toggleAutoDownloadFeed, markAutoDownloadChecked,
     playEpisode, togglePlay, seekTo, skip, changePlaybackRate,
     playNext, playPrev, stopPlayback, showToast
   };

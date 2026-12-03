@@ -22,6 +22,11 @@ function saveFeedPref(feedUrl, key, value) {
   }));
 }
 
+function pubDateTs(ep) {
+  const ts = ep?.pubDate ? new Date(ep.pubDate).getTime() : 0;
+  return Number.isFinite(ts) ? ts : 0;
+}
+
 function parseRSS(xmlStr, feedUrl) {
   const parser = new DOMParser();
   const doc = parser.parseFromString(xmlStr, 'application/xml');
@@ -73,6 +78,7 @@ export default function FeedDetail({
   onAddEpisodes,
   autoDownloadFeeds,
   onToggleAutoDownload,
+  onAutoDownloadChecked,
   onPlayEpisode,
   onBack,
   showToast,
@@ -165,12 +171,24 @@ export default function FeedDetail({
     if (!folders.some(folder => folder.id === target.folderId)) return;
 
     autoSyncedFeedRef.current = feed.feedUrl;
-    const episodesToDownload = (feed.episodes || []).map(ep => ({
-      ...ep,
-      podcastTitle: feed.title || '',
-    }));
-    onAddEpisodes(target.folderId, episodesToDownload);
-  }, [feed, autoDownloadFeeds, folders, onAddEpisodes]);
+
+    // Only episodes published after the last check (or after auto-download was switched on);
+    // never the whole back catalogue.
+    const baseline = target.lastPubDate || target.enabledAt || Date.now();
+    let latest = 0;
+    const episodesToDownload = (feed.episodes || [])
+      .filter(ep => {
+        const ts = pubDateTs(ep);
+        if (ts > latest) latest = ts;
+        return ts > baseline;
+      })
+      .map(ep => ({ ...ep, podcastTitle: feed.title || '' }));
+
+    onAutoDownloadChecked?.(feed.feedUrl, latest);
+    if (episodesToDownload.length > 0) {
+      onAddEpisodes(target.folderId, episodesToDownload);
+    }
+  }, [feed, autoDownloadFeeds, folders, onAddEpisodes, onAutoDownloadChecked]);
 
   if (loading) {
     return (
