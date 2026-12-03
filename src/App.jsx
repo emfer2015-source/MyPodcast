@@ -6,7 +6,7 @@ import FeedDetail from './FeedDetail.jsx';
 import MiniPlayer from './MiniPlayer.jsx';
 import { IconSearch, IconLibrary, IconPodcast } from './Icons.jsx';
 
-const APP_VERSION = '1.0.4';
+const APP_VERSION = __APP_VERSION__; // from package.json (vite.config.js)
 
 export default function App() {
   const store = useStore();
@@ -57,6 +57,7 @@ export default function App() {
             onAddEpisodes={store.addEpisodesToFolder}
             autoDownloadFeeds={store.autoDownloadFeeds}
             onToggleAutoDownload={store.toggleAutoDownloadFeed}
+            onAutoDownloadChecked={store.markAutoDownloadChecked}
             onPlayEpisode={store.playEpisode}
             onBack={backFromFeed}
             showToast={store.showToast}

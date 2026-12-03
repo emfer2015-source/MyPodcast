@@ -32,6 +32,8 @@ public class MainActivity extends BridgeActivity {
     private Handler localProgressHandler;
     private Runnable localProgressRunnable;
     private int localRequestId = -1;
+    private boolean localPrepared = false;
+    private boolean pausedByFocusLoss = false;
 
     public static class NativeEpisode {
         public String id = "";
@@ -142,7 +144,8 @@ public class MainActivity extends BridgeActivity {
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
-                            if (localMediaPlayer != null && localMediaPlayer.isPlaying()) {
+                            if (localMediaPlayer != null && localPrepared && localMediaPlayer.isPlaying()) {
+                                pausedByFocusLoss = false;
                                 localMediaPlayer.pause();
                                 dispatchLocalAudioEvent("nativeLocalAudioPause", localRequestId, 0, 0, "");
                             }
@@ -155,7 +158,9 @@ public class MainActivity extends BridgeActivity {
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
-                            if (localMediaPlayer != null && !localMediaPlayer.isPlaying()) {
+                            if (localMediaPlayer != null && localPrepared && !localMediaPlayer.isPlaying()) {
+                                pausedByFocusLoss = false;
+                                requestNativeAudioFocus();
                                 localMediaPlayer.start();
                                 dispatchLocalAudioEvent("nativeLocalAudioPlay", localRequestId, safePosition(), safeDuration(), "");
                                 startLocalProgressUpdates();
@@ -186,7 +191,7 @@ public class MainActivity extends BridgeActivity {
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
-                            if (localMediaPlayer != null) {
+                            if (localMediaPlayer != null && localPrepared) {
                                 localMediaPlayer.seekTo(Math.max(0, positionMs));
                                 dispatchLocalAudioEvent("nativeLocalAudioProgress", localRequestId, safePosition(), safeDuration(), "");
                             }
@@ -218,26 +223,43 @@ public class MainActivity extends BridgeActivity {
 
                 switch (focusChange) {
                     case AudioManager.AUDIOFOCUS_GAIN:
-                        wv.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                wv.evaluateJavascript("window.dispatchEvent(new CustomEvent('nativeAudioFocusGain'));", null);
+                        hasFocus = true;
+                        if (localMediaPlayer != null && localPrepared) {
+                            localMediaPlayer.setVolume(1f, 1f);
+                            if (pausedByFocusLoss && !localMediaPlayer.isPlaying()) {
+                                pausedByFocusLoss = false;
+                                localMediaPlayer.start();
+                                dispatchLocalAudioEvent("nativeLocalAudioPlay", localRequestId, safePosition(), safeDuration(), "");
+                                startLocalProgressUpdates();
                             }
-                        });
+                        }
+                        dispatchSimpleEvent(wv, "nativeAudioFocusGain");
                         break;
                     case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
+                        // Phone call, navigation prompt, etc.: pause and resume on GAIN.
                         hasFocus = false;
+                        if (localMediaPlayer != null && localPrepared && localMediaPlayer.isPlaying()) {
+                            pausedByFocusLoss = true;
+                            localMediaPlayer.pause();
+                            dispatchLocalAudioEvent("nativeLocalAudioPause", localRequestId, safePosition(), safeDuration(), "");
+                        }
+                        dispatchSimpleEvent(wv, "nativeAudioFocusLossTransient");
                         break;
                     case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
-                        wv.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                wv.evaluateJavascript("window.dispatchEvent(new CustomEvent('nativeAudioCanDuck'));", null);
-                            }
-                        });
+                        if (localMediaPlayer != null && localPrepared) {
+                            localMediaPlayer.setVolume(0.25f, 0.25f);
+                        }
+                        dispatchSimpleEvent(wv, "nativeAudioCanDuck");
                         break;
                     case AudioManager.AUDIOFOCUS_LOSS:
+                        // Another media app took over: pause and do not auto-resume.
                         hasFocus = false;
+                        pausedByFocusLoss = false;
+                        if (localMediaPlayer != null && localPrepared && localMediaPlayer.isPlaying()) {
+                            localMediaPlayer.pause();
+                            dispatchLocalAudioEvent("nativeLocalAudioPause", localRequestId, safePosition(), safeDuration(), "");
+                        }
+                        dispatchSimpleEvent(wv, "nativeAudioFocusLoss");
                         break;
                 }
             }
@@ -405,9 +427,33 @@ public class MainActivity extends BridgeActivity {
             }
 
             localMediaPlayer.setDataSource(this, playUri);
+            localPrepared = false;
+            pausedByFocusLoss = false;
+            final MediaPlayer player = localMediaPlayer;
+            localMediaPlayer.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+                @Override
+                public void onPrepared(MediaPlayer mp) {
+                    // Ignore a player that was replaced or stopped while it was buffering.
+                    if (mp != localMediaPlayer || player != localMediaPlayer) return;
+                    localPrepared = true;
+                    setLocalPlaybackRate(currentPlaybackRate);
+
+                    if (startMs > 0) {
+                        int duration = mp.getDuration();
+                        mp.seekTo(Math.max(0, Math.min(startMs, Math.max(0, duration - 1000))));
+                    }
+
+                    mp.start();
+                    dispatchLocalAudioEvent("nativeEpisodeChanged", localRequestId, safePosition(), safeDuration(), episode.id);
+                    dispatchLocalAudioEvent("nativeLocalAudioReady", localRequestId, safePosition(), safeDuration(), "");
+                    dispatchLocalAudioEvent("nativeLocalAudioPlay", localRequestId, safePosition(), safeDuration(), "");
+                    startLocalProgressUpdates();
+                }
+            });
             localMediaPlayer.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
                 @Override
                 public void onCompletion(MediaPlayer mp) {
+                    if (mp != localMediaPlayer) return;
                     stopLocalProgressUpdates();
                     int nextIdx = currentPlaylistIndex + 1;
                     if (nextIdx < currentPlaylist.size()) {
@@ -423,6 +469,7 @@ public class MainActivity extends BridgeActivity {
             localMediaPlayer.setOnErrorListener(new MediaPlayer.OnErrorListener() {
                 @Override
                 public boolean onError(MediaPlayer mp, int what, int extra) {
+                    if (mp != localMediaPlayer) return true;
                     android.util.Log.e("MainActivity", "MediaPlayer error " + what + "/" + extra);
                     stopLocalAudioPlayer();
                     int nextIdx = currentPlaylistIndex + 1;
@@ -435,19 +482,8 @@ public class MainActivity extends BridgeActivity {
                 }
             });
 
-            localMediaPlayer.prepare();
-            setLocalPlaybackRate(currentPlaybackRate);
-
-            if (startMs > 0) {
-                int duration = localMediaPlayer.getDuration();
-                localMediaPlayer.seekTo(Math.max(0, Math.min(startMs, Math.max(0, duration - 1000))));
-            }
-
-            localMediaPlayer.start();
-            dispatchLocalAudioEvent("nativeEpisodeChanged", localRequestId, safePosition(), safeDuration(), episode.id);
-            dispatchLocalAudioEvent("nativeLocalAudioReady", localRequestId, safePosition(), safeDuration(), "");
-            dispatchLocalAudioEvent("nativeLocalAudioPlay", localRequestId, safePosition(), safeDuration(), "");
-            startLocalProgressUpdates();
+            // Asynchronous: a synchronous prepare() on a network stream blocks the UI thread (ANR).
+            localMediaPlayer.prepareAsync();
         } catch (Exception e) {
             android.util.Log.e("MainActivity", "Error playing audio episode", e);
             stopLocalAudioPlayer();
@@ -470,7 +506,7 @@ public class MainActivity extends BridgeActivity {
 
     private void nativePrevTrack() {
         if (safePosition() > 3000) {
-            if (localMediaPlayer != null) {
+            if (localMediaPlayer != null && localPrepared) {
                 localMediaPlayer.seekTo(0);
                 dispatchLocalAudioEvent("nativeLocalAudioProgress", localRequestId, 0, safeDuration(), "");
             }
@@ -531,7 +567,7 @@ public class MainActivity extends BridgeActivity {
 
     private void setLocalPlaybackRate(float rate) {
         currentPlaybackRate = rate;
-        if (localMediaPlayer == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+        if (localMediaPlayer == null || !localPrepared || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
         try {
             float safeRate = Math.max(0.5f, Math.min(rate, 3.0f));
             PlaybackParams params = localMediaPlayer.getPlaybackParams();
@@ -567,6 +603,7 @@ public class MainActivity extends BridgeActivity {
 
     private void stopLocalAudioPlayer() {
         stopLocalProgressUpdates();
+        localPrepared = false;
         if (localMediaPlayer != null) {
             try {
                 localMediaPlayer.stop();
@@ -580,7 +617,7 @@ public class MainActivity extends BridgeActivity {
 
     private int safePosition() {
         try {
-            return localMediaPlayer == null ? 0 : localMediaPlayer.getCurrentPosition();
+            return (localMediaPlayer == null || !localPrepared) ? 0 : localMediaPlayer.getCurrentPosition();
         } catch (Exception e) {
             return 0;
         }
@@ -588,10 +625,19 @@ public class MainActivity extends BridgeActivity {
 
     private int safeDuration() {
         try {
-            return localMediaPlayer == null ? 0 : localMediaPlayer.getDuration();
+            return (localMediaPlayer == null || !localPrepared) ? 0 : localMediaPlayer.getDuration();
         } catch (Exception e) {
             return 0;
         }
+    }
+
+    private void dispatchSimpleEvent(final WebView wv, final String eventName) {
+        wv.post(new Runnable() {
+            @Override
+            public void run() {
+                wv.evaluateJavascript("window.dispatchEvent(new CustomEvent('" + eventName + "'));", null);
+            }
+        });
     }
 
     private void dispatchLocalAudioEvent(String eventName, int requestId, int positionMs, int durationMs, String message) {

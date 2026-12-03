@@ -958,10 +958,18 @@ export function useAudioPlayer({
 
   useEffect(() => {
     const playNext = () => {
+      if (nativeModeRef.current && window.NativeAudioBridge?.playNextTrack) {
+        window.NativeAudioBridge.playNextTrack();
+        return;
+      }
       const nextIdx = playlistIdxRef.current + 1;
       if (nextIdx < playlistRef.current.length) playByIndex(nextIdx, { autoAdvance: true });
     };
     const playPrev = () => {
+      if (nativeModeRef.current && window.NativeAudioBridge?.playPrevTrack) {
+        window.NativeAudioBridge.playPrevTrack();
+        return;
+      }
       const audio = getAudio();
       if (audio.currentTime > 3) {
         audio.currentTime = 0;
@@ -989,6 +997,11 @@ export function useAudioPlayer({
         audio.pause();
       }
     };
+    const onPermanentLoss = () => {
+      const audio = audioRef.current;
+      pausedByFocusLossRef.current = false;
+      if (audio && !audio.paused) audio.pause();
+    };
     const onCanDuck = () => {
       const audio = audioRef.current;
       if (audio && !audio.paused) audio.volume = 0.25;
@@ -1005,10 +1018,12 @@ export function useAudioPlayer({
       }
     };
     window.addEventListener('nativeAudioFocusLossTransient', onTransientLoss);
+    window.addEventListener('nativeAudioFocusLoss', onPermanentLoss);
     window.addEventListener('nativeAudioCanDuck', onCanDuck);
     window.addEventListener('nativeAudioFocusGain', onFocusGain);
     return () => {
       window.removeEventListener('nativeAudioFocusLossTransient', onTransientLoss);
+      window.removeEventListener('nativeAudioFocusLoss', onPermanentLoss);
       window.removeEventListener('nativeAudioCanDuck', onCanDuck);
       window.removeEventListener('nativeAudioFocusGain', onFocusGain);
     };
