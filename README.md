@@ -4,7 +4,7 @@
 [![Vite](https://img.shields.io/badge/Vite-7.3.3-646cff?logo=vite&logoColor=white)](https://vitejs.dev/)
 [![Capacitor](https://img.shields.io/badge/Capacitor-8.3.3-119EFF?logo=capacitor&logoColor=white)](https://capacitorjs.com/)
 [![Android](https://img.shields.io/badge/Platform-Android%20%7C%20Web-3DDC84?logo=android&logoColor=white)](https://developer.android.com/)
-[![Version](https://img.shields.io/badge/version-1.0.4-blue.svg)](package.json)
+[![Version](https://img.shields.io/badge/version-1.1.0-blue.svg)](package.json)
 
 **MyPodcast** è un'applicazione ibrida moderna per l'ascolto, l'organizzazione e il download offline di podcast su **Android** e **Web**. Sviluppata con **React 19**, **Vite** e integrata nativamente tramite **Capacitor 8**, offre riproduzione continua in background con servizio foreground Android dedicato.
 

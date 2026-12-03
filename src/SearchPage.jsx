@@ -1,5 +1,24 @@
 import React from 'react';
-import { IconSearch, IconDownload, IconChevronRight } from './Icons.jsx';
+import { IconSearch, IconChevronRight } from './Icons.jsx';
+import { RECOMMENDED_GROUPS } from './recommended.js';
+import { secureUrl } from './feeds.js';
+
+function PodcastCard({ podcast, onClick, id }) {
+  const img = secureUrl(podcast.imageUrl);
+  return (
+    <div className="card podcast-card" onClick={onClick} id={id}>
+      <div className="podcast-cover">
+        {img ? <img src={img} alt={podcast.title} loading="lazy" /> : '🎙️'}
+      </div>
+      <div className="podcast-info">
+        <h3>{podcast.title}</h3>
+        <p>{podcast.author}</p>
+        {podcast.genre && <span className="podcast-meta">{podcast.genre}</span>}
+      </div>
+      <div className="folder-arrow"><IconChevronRight /></div>
+    </div>
+  );
+}
 
 export default function SearchPage({
   folders,
@@ -9,6 +28,7 @@ export default function SearchPage({
   searchQuery,
   setSearchQuery,
   searchResults,
+  setSearchResults,
   searchLoading,
   searchPodcasts,
 }) {
@@ -44,32 +64,39 @@ export default function SearchPage({
       </div>
 
       {searchResults.length === 0 && !searchLoading && (
-        <div className="empty-state">
-          <IconSearch />
-          <h3>Cerca un Podcast</h3>
-          <p>Cerca per nome o incolla direttamente un link RSS per esplorare gli episodi</p>
-        </div>
+        <>
+          <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: '4px 0 8px' }}>
+            Cerca per nome, incolla un link RSS o una pagina RaiPlay Sound, oppure scegli un canale consigliato.
+          </p>
+          {RECOMMENDED_GROUPS.map(group => (
+            <div key={group.title}>
+              <h3 className="section-title">{group.title}</h3>
+              {group.channels.map(ch => (
+                <PodcastCard key={ch.url} podcast={ch} onClick={() => onShowFeedDetail(ch.url)} />
+              ))}
+            </div>
+          ))}
+        </>
+      )}
+
+      {searchResults.length > 0 && (
+        <button
+          className="action-btn"
+          onClick={() => setSearchResults([])}
+          style={{ marginBottom: 12 }}
+          id="show-recommended"
+        >
+          ★ Canali consigliati
+        </button>
       )}
 
       {searchResults.map((podcast, i) => (
-        <div
-          key={i}
-          className="card podcast-card"
-          onClick={() => podcast.feedUrl && onShowFeedDetail(podcast.feedUrl)}
+        <PodcastCard
+          key={podcast.feedUrl || i}
+          podcast={podcast}
           id={`search-result-${i}`}
-        >
-          <div className="podcast-cover">
-            {podcast.imageUrl ? (
-              <img src={podcast.imageUrl} alt={podcast.title} loading="lazy" />
-            ) : '🎙️'}
-          </div>
-          <div className="podcast-info">
-            <h3>{podcast.title}</h3>
-            <p>{podcast.author}</p>
-            <span className="podcast-meta">{podcast.genre || ''}</span>
-          </div>
-          <div className="folder-arrow"><IconChevronRight /></div>
-        </div>
+          onClick={() => podcast.feedUrl && onShowFeedDetail(podcast.feedUrl)}
+        />
       ))}
     </div>
   );

@@ -1,5 +1,6 @@
 import React from 'react';
 import { IconPlay, IconPause, IconSkipNext, IconSkipPrev, IconX, IconRotateCcw, IconRotateCw } from './Icons.jsx';
+import { secureUrl } from './feeds.js';
 
 function formatTime(s) {
   if (!s || isNaN(s)) return '0:00';
@@ -28,7 +29,7 @@ export default function MiniPlayer({
       <div className="mini-player-content">
         {currentEpisode.imageUrl && (
           <div className="mini-player-cover">
-            <img src={currentEpisode.imageUrl} alt={currentEpisode.title} />
+            <img src={secureUrl(currentEpisode.imageUrl)} alt={currentEpisode.title} />
           </div>
         )}
         <div className="mini-player-info">

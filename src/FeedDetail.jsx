@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { IconChevronLeft, IconDownload, IconFolder, IconPlay, IconSort } from './Icons.jsx';
+import { IconChevronLeft, IconChevronRight, IconDownload, IconFolder, IconPlay, IconSort } from './Icons.jsx';
+import { loadFeed, pubDateTs } from './feeds.js';
 
 const FEED_PREFS_KEY = 'mypodcast_feed_prefs';
 
@@ -22,55 +23,6 @@ function saveFeedPref(feedUrl, key, value) {
   }));
 }
 
-function pubDateTs(ep) {
-  const ts = ep?.pubDate ? new Date(ep.pubDate).getTime() : 0;
-  return Number.isFinite(ts) ? ts : 0;
-}
-
-function parseRSS(xmlStr, feedUrl) {
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(xmlStr, 'application/xml');
-  const getTag = (parent, tag) => {
-    const el = parent.querySelector(tag);
-    if (!el) return '';
-    return el.textContent.trim();
-  };
-  
-  const channel = doc.querySelector('channel');
-  if (!channel) throw new Error('Invalid RSS');
-
-  const title = getTag(channel, 'title');
-  const description = getTag(channel, 'description');
-  let imageUrl = '';
-  const itunesImage = channel.querySelector('image[href]');
-  if (itunesImage) imageUrl = itunesImage.getAttribute('href');
-  else {
-    const imgEl = channel.querySelector('image url');
-    if (imgEl) imageUrl = imgEl.textContent;
-  }
-
-  const items = Array.from(channel.querySelectorAll('item')).map(item => {
-    const enclosure = item.querySelector('enclosure');
-    const audioUrl = enclosure ? enclosure.getAttribute('url') : '';
-    const durationEl = item.querySelector('duration');
-    const itunesDuration = item.getElementsByTagName('itunes:duration')[0];
-    const duration = durationEl ? durationEl.textContent : (itunesDuration ? itunesDuration.textContent : '');
-    
-    return {
-      id: audioUrl, // Use audioUrl as ID for non-downloaded episodes
-      title: getTag(item, 'title'),
-      description: getTag(item, 'description'),
-      pubDate: getTag(item, 'pubDate'),
-      duration: duration,
-      audioUrl: audioUrl,
-      imageUrl: imageUrl, // Add imageUrl to each episode
-      feedUrl,
-    };
-  }).filter(i => i.audioUrl);
-
-  return { title, description, imageUrl, episodes: items, feedUrl };
-}
-
 export default function FeedDetail({
   feedUrl,
   folders,
@@ -80,6 +32,7 @@ export default function FeedDetail({
   onToggleAutoDownload,
   onAutoDownloadChecked,
   onPlayEpisode,
+  onOpenFeed,
   onBack,
   showToast,
 }) {
@@ -93,10 +46,13 @@ export default function FeedDetail({
     if (!feedUrl) return;
     setLoading(true);
     setSortOrder(loadFeedPrefs()[feedUrl]?.sortOrder || 'desc');
-    fetch(feedUrl)
-      .then(r => r.text())
-      .then(xmlStr => {
-        const data = parseRSS(xmlStr, feedUrl);
+    setFeed(null);
+    loadFeed(feedUrl)
+      .then(data => {
+        // Audiobooks and RaiPlay playlists read in order (chapter 1 first) unless the user chose otherwise.
+        if (!loadFeedPrefs()[feedUrl]?.sortOrder && data.source === 'raiplaysound' && data.tabs.length === 0) {
+          setSortOrder('asc');
+        }
         setFeed(data);
         autoSyncedFeedRef.current = null;
         setLoading(false);
@@ -225,8 +181,12 @@ export default function FeedDetail({
         <p style={{ fontSize: 12, color: 'var(--text-secondary)', maxHeight: 60, overflow: 'hidden' }}>
           {feed.description}
         </p>
-        <span className="podcast-meta">{feed.episodes?.length || 0} episodi</span>
-        
+        <span className="podcast-meta">
+          {feed.episodes?.length || 0} episodi
+          {feed.collections?.length ? ` • ${feed.collections.length} raccolte` : ''}
+        </span>
+
+        {sortedEpisodes.length > 0 && (
         <div style={{ marginTop: 16 }}>
           <button
             className="action-btn"
@@ -244,8 +204,39 @@ export default function FeedDetail({
             <IconFolder /> {autoDownloadActive ? 'Auto attivo' : 'Auto download'}
           </button>
         </div>
+        )}
       </div>
 
+      {feed.tabs?.length > 0 && (
+        <div className="action-bar">
+          {feed.tabs.map(t => (
+            <button
+              key={t.url}
+              className={`action-btn ${t.url === feedUrl ? 'primary' : ''}`}
+              onClick={() => t.url !== feedUrl && onOpenFeed(t.url, { replace: true })}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {feed.collections?.length > 0 && (
+        <>
+          <h3 className="section-title">Raccolte ({feed.collections.length})</h3>
+          {feed.collections.map(c => (
+            <div key={c.url} className="card podcast-card" onClick={() => onOpenFeed(c.url)}>
+              <div className="podcast-cover">
+                {c.imageUrl ? <img src={c.imageUrl} alt={c.title} loading="lazy" /> : '🎧'}
+              </div>
+              <div className="podcast-info"><h3>{c.title}</h3></div>
+              <div className="folder-arrow"><IconChevronRight /></div>
+            </div>
+          ))}
+        </>
+      )}
+
+      {sortedEpisodes.length > 0 && (
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <h3 className="section-title">Episodi</h3>
         <button 
@@ -260,6 +251,7 @@ export default function FeedDetail({
           <IconSort /> {sortOrder === 'desc' ? 'Recenti' : 'Meno recenti'}
         </button>
       </div>
+      )}
 
       {sortedEpisodes.map((ep, i) => (
         <div key={i} className="episode-item" id={`feed-ep-${i}`}>

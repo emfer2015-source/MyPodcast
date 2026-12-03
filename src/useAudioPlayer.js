@@ -184,7 +184,7 @@ export function useAudioPlayer({
       title: episode.title || 'Podcast',
       artist: episode.podcastTitle || episode.author || '',
       artwork: episode.imageUrl
-        ? [{ src: episode.imageUrl, sizes: '512x512', type: 'image/jpeg' }]
+        ? [{ src: episode.imageUrl.replace(/^http:\/\//, 'https://'), sizes: '512x512', type: 'image/jpeg' }]
         : [],
     });
     navigator.mediaSession.playbackState = 'playing';

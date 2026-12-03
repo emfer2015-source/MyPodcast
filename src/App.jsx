@@ -11,15 +11,26 @@ const APP_VERSION = __APP_VERSION__; // from package.json (vite.config.js)
 export default function App() {
   const store = useStore();
   const [tab, setTab] = useState('search');
-  const [feedUrl, setFeedUrl] = useState(null);
+  // Stack of opened feeds, so "Indietro" goes from an audiobook back to its programme.
+  const [feedStack, setFeedStack] = useState([]);
+  const feedUrl = feedStack[feedStack.length - 1] || null;
 
   const showFeedDetail = (url) => {
-    setFeedUrl(url);
+    setFeedStack([url]);
+    setTab('feed');
+  };
+
+  const openFeed = (url, { replace = false } = {}) => {
+    setFeedStack(prev => (replace ? [...prev.slice(0, -1), url] : [...prev, url]));
     setTab('feed');
   };
 
   const backFromFeed = () => {
-    setFeedUrl(null);
+    if (feedStack.length > 1) {
+      setFeedStack(prev => prev.slice(0, -1));
+      return;
+    }
+    setFeedStack([]);
     setTab('search');
   };
 
@@ -45,6 +56,7 @@ export default function App() {
             searchQuery={store.searchQuery}
             setSearchQuery={store.setSearchQuery}
             searchResults={store.searchResults}
+            setSearchResults={store.setSearchResults}
             searchLoading={store.searchLoading}
             searchPodcasts={store.searchPodcasts}
           />
@@ -59,6 +71,7 @@ export default function App() {
             onToggleAutoDownload={store.toggleAutoDownloadFeed}
             onAutoDownloadChecked={store.markAutoDownloadChecked}
             onPlayEpisode={store.playEpisode}
+            onOpenFeed={openFeed}
             onBack={backFromFeed}
             showToast={store.showToast}
           />
@@ -102,7 +115,7 @@ export default function App() {
       <nav className="bottom-nav">
         <button
           className={`nav-item ${tab === 'search' || tab === 'feed' ? 'active' : ''}`}
-          onClick={() => { setTab('search'); setFeedUrl(null); }}
+          onClick={() => { setTab('search'); setFeedStack([]); }}
           id="nav-search"
         >
           <IconSearch />

@@ -3,6 +3,7 @@ import {
   IconFolder, IconFolderPlus, IconTrash, IconPlayCircle, IconChevronLeft,
   IconChevronRight, IconSelectAll, IconPlay, IconX, IconMove, IconPlus, IconSort, IconDownload
 } from './Icons.jsx';
+import { loadFeed, pubDateTs as pubTs } from './feeds.js';
 
 export default function LibraryPage({
   folders, episodes, currentEpisode,
@@ -127,39 +128,7 @@ export default function LibraryPage({
     playEpisode(ep, sortedEpisodes, idx);
   };
 
-  const parseFeedEpisodes = (xmlStr, feedUrl, podcastTitle) => {
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(xmlStr, 'application/xml');
-    const channel = doc.querySelector('channel');
-    if (!channel) return [];
-    const imageEl = channel.querySelector('image[href]');
-    const fallbackImage = channel.querySelector('image url');
-    const imageUrl = imageEl?.getAttribute('href') || fallbackImage?.textContent || '';
-
-    return Array.from(channel.querySelectorAll('item')).map(item => {
-      const enclosure = item.querySelector('enclosure');
-      const audioUrl = enclosure ? enclosure.getAttribute('url') : '';
-      const durationEl = item.querySelector('duration') || item.getElementsByTagName('itunes:duration')[0];
-      return {
-        id: audioUrl,
-        title: item.querySelector('title')?.textContent?.trim() || 'Episodio',
-        description: item.querySelector('description')?.textContent?.trim() || '',
-        pubDate: item.querySelector('pubDate')?.textContent?.trim() || '',
-        duration: durationEl?.textContent?.trim() || '',
-        audioUrl,
-        imageUrl,
-        feedUrl,
-        podcastTitle,
-      };
-    }).filter(ep => ep.audioUrl);
-  };
-
   const handleUpdateFolder = async () => {
-    const pubTs = (ep) => {
-      const ts = ep?.pubDate ? new Date(ep.pubDate).getTime() : 0;
-      return Number.isFinite(ts) ? ts : 0;
-    };
-
     // For each feed remember the newest episode already in the folder: only later ones are new.
     const feedGroups = new Map();
     folderEpisodes.forEach(ep => {
@@ -178,9 +147,10 @@ export default function LibraryPage({
     let allEpisodes = [];
     for (const [url, { title, latest }] of feedGroups.entries()) {
       try {
-        const response = await fetch(url);
-        const xml = await response.text();
-        const fresh = parseFeedEpisodes(xml, url, title).filter(ep => pubTs(ep) > latest);
+        const feed = await loadFeed(url);
+        const fresh = feed.episodes
+          .filter(ep => pubTs(ep) > latest)
+          .map(ep => ({ ...ep, podcastTitle: title || feed.title || '' }));
         allEpisodes = allEpisodes.concat(fresh);
       } catch (err) {
         console.error('Folder update error:', err);
